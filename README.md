@@ -14,7 +14,7 @@ assembly, one at a time.
 
 ## Status
 Version 0.1. In assembly: the NNUE accumulator updates, the network, the threat lists and the scoring of quiet moves.
-The search itself is still Stockfish's C++.
+The search itself stays Stockfish's C++: tests showed no gain there.
 
 **About 2-3 % faster than Stockfish 19** (both built with profiling, same PC, same search tree). That is worth only 2-3 Elo
 by calculation; matches against Stockfish 19 and asmFish are still to be played. All measurements, also of the ideas that

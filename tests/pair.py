@@ -25,7 +25,7 @@ for s in range(S):
     for x, e in enumerate(ex):
         c = os.path.join(tmp, f"e{x}.exe"); shutil.copyfile(e, c)
         p = subprocess.Popen([c], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, creationflags=0x4000); k.SetProcessAffinityMask(int(p._handle), 1 << core)
-        p.stdin.write('setoption name Hash value 16\nisready\n'); p.stdin.flush()
+        p.stdin.write(f'setoption name Hash value {os.environ.get("HASH", 16)}\nisready\n'); p.stdin.flush()
         while 'readyok' not in p.stdout.readline(): pass
         P.append(p)
     T = [[] for _ in ex]; nodes = 0

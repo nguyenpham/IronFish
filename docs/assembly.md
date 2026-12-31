@@ -60,8 +60,24 @@ So IronFish is about **2-3 % faster than Stockfish 19**, in every start of this 
 | Linux calling convention for the hot C++ functions on Windows | 0.99-1.00. So the calling convention alone does not explain asmFish's 20 %, as `study.md` supposed |
 | Store the threat rows in order of use, to touch fewer memory pages | not built: counting showed only 4,700 -> 4,200 pages for 90 % of the uses |
 
+A second run (5 starts, 26 positions, fresh profile builds) gave the same picture: IronFish faster by 1.8 % (core 12) and
+2.7 % (core 28), in all ten starts.
+
+### The search itself: tested before writing it
+The search (about a quarter of the time) is the one big part still in C++. Before writing it by hand we tested what
+that could bring:
+
+| idea | result |
+|---|---|
+| Ask for the hash table entry as soon as a move is picked, before the legality and pruning tests | 0.98-0.99, with 16 and 256 MB of hash |
+| Blockers, pinners and check squares of both kings in assembly, without any branch (branch `king-info`) | 1.00 / 0.99. Exact, but no gain |
+| Longer training run for the profile (`bench 64 1 17`) | 1.01 / 1.01, within the noise |
+| Profile build with `-march=znver5` | 1.00 / 1.00 |
+
+**Decision: the search stays in C++.** Code of the search type gained nothing when rewritten, so there is no sign that the
+whole of it would. A likely reason, not proven: this CPU predicts the branches of the compiled code well and runs ahead,
+while code without branches must wait for each result in turn.
+
 ### Why not more
 The profile is flat. The largest single stalls are reads of the hash table, which wait for memory. Stockfish's NNUE code
 is already written with AVX-512 intrinsics, and profiling (PGO) already does for its search part of what assembly would.
-What is left is the search itself (about a quarter of the time), as one hand-written program with fixed registers: the
-asmFish way, with its cost in maintenance.
