@@ -188,6 +188,27 @@ MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceTo
     stage = PROBCUT_TT + !(ttm && pos.capture_stage(ttm) && pos.pseudo_legal(ttm));
 }
 
+#ifdef IRONFISH_ASM
+// Interface of asm/if_quiets.S
+struct QuietArgs {
+    const Move*    moves;
+    const Move*    end;
+    ExtMove*       out;
+    const Piece*   board;
+    const void*    mainHistory;
+    const void*    pawnHistory;
+    const void*    continuation[5];
+    ExtMove**      checks;
+    Bitboard       threatByLesser[8];
+    i32            minus20Value[8];
+    Bitboard       checkSquares[8];
+};
+static_assert(offsetof(QuietArgs, checks) == 88 && offsetof(QuietArgs, checkSquares) == 192);
+static_assert(sizeof(ExtMove) == 8 && sizeof(PieceToHistory) == 2 * PIECE_NB * SQUARE_NB);
+
+extern "C" __attribute__((ms_abi)) ExtMove** ironfish_score_quiets(const QuietArgs*);
+#endif
+
 // Assigns a numerical value to each move in a list, used for sorting.
 // Captures are ordered by Most Valuable Victim (MVV), preferring captures
 // with a good history. Quiet moves are ordered using the history tables.
@@ -207,6 +228,37 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
           pos.attacks_by<KNIGHT>(~us) | pos.attacks_by<BISHOP>(~us) | threatByLesser[KNIGHT];
         threatByLesser[QUEEN] = pos.attacks_by<ROOK>(~us) | threatByLesser[ROOK];
         threatByLesser[KING]  = 0;
+
+#ifdef IRONFISH_ASM
+        ExtMove*  checks[MAX_MOVES];
+        QuietArgs args{ml.begin(),
+                       ml.end(),
+                       cur,
+                       pos.piece_array().data(),
+                       &(*mainHistory)[us][0],
+                       &sharedHistory->pawn_entry(pos)[0][0],
+                       {continuationHistory[0], continuationHistory[1], continuationHistory[2],
+                        continuationHistory[3], continuationHistory[5]},
+                       checks,
+                       {},
+                       {},
+                       {}};
+        for (PieceType pt = PAWN; pt <= KING; ++pt)
+        {
+            args.threatByLesser[pt] = threatByLesser[pt];
+            args.minus20Value[pt]   = -20 * PieceValue[pt];
+            args.checkSquares[pt]   = pos.check_squares(pt);
+        }
+        ExtMove** const checksEnd = ironfish_score_quiets(&args);
+        for (ExtMove** c = checks; c != checksEnd; ++c)
+            (*c)->value += pos.see_ge(**c, -75) * 16384;
+
+        ExtMove* const last = cur + (ml.end() - ml.begin());
+        if (ply < LOW_PLY_HISTORY_SIZE)
+            for (ExtMove* m = cur; m != last; ++m)
+                m->value += 8 * (*lowPlyHistory)[ply][m->raw()] / (1 + ply);
+        return last;
+#endif
     }
 
     ExtMove* it = cur;
