@@ -256,6 +256,19 @@ void FullThreats::append_active_indices(Color perspective, const Position& pos, 
     }
 }
 
+// Prefetch a threat row (1 KB). Stockfish asks for the first line only, to an outer cache level.
+#ifndef PF_THR
+    #define PF_THR 0
+#endif
+static sf_always_inline void prefetch_row(const char* row) {
+#if defined(IRONFISH_ASM) && PF_THR > 0
+    for (int k = 0; k < PF_THR; ++k)
+        prefetch<PrefetchRw::READ, PrefetchLoc::HIGH>(row + 64 * k * (16 / PF_THR));
+#else
+    prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(row);
+#endif
+}
+
 // Get a list of indices for recently changed features
 
 void FullThreats::append_changed_indices(Color                   perspective,
@@ -278,7 +291,7 @@ void FullThreats::append_changed_indices(Color                   perspective,
         const IndexType index  = make_index(perspective, attacker, from, to, attacked, ksq);
 
         if (prefetchBase)
-            prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(reinterpret_cast<const void*>(
+            prefetch_row(reinterpret_cast<const char*>(
               reinterpret_cast<uintptr_t>(prefetchBase) + uintptr_t(index) * prefetchStride));
         insert.push_back_if_lt(index, Dimensions);
     }
@@ -310,9 +323,9 @@ void FullThreats::append_changed_indices_both(Square                  white_ksq,
 
         if (prefetchBase)
         {
-            prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(reinterpret_cast<const void*>(
+            prefetch_row(reinterpret_cast<const char*>(
               reinterpret_cast<uintptr_t>(prefetchBase) + uintptr_t(white_index) * prefetchStride));
-            prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(reinterpret_cast<const void*>(
+            prefetch_row(reinterpret_cast<const char*>(
               reinterpret_cast<uintptr_t>(prefetchBase) + uintptr_t(black_index) * prefetchStride));
         }
 

@@ -43,4 +43,4 @@ Almost all of its chess strength is the work of the [Stockfish developers](https
 project; please do not report its bugs to them.
 
 ## License
-GNU General Public License version 3, like Stockfish: see [Copying.txt](Copying.txt).
+GNU General Public License version 3, like Stockfish: see [LICENSE](LICENSE).

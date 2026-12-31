@@ -153,9 +153,33 @@ class FeatureTransformer {
         permute<16>(weights, PackusEpi16Order);
 
         permute<8>(threatAndPpWeights, PackusEpi16Order);
+#ifdef IRONFISH_ASM
+        interleave_threat_weights(true);
+#endif
     }
 
+#ifdef IRONFISH_ASM
+    // Layout for asm/accumulator.S: in every 64-byte line the bytes of the first accumulator
+    // register go to the even places, those of the second to the odd places, biased by +128.
+    void interleave_threat_weights(bool forward) {
+        for (usize i = 0; i < threatAndPpWeights.size(); i += 64)
+        {
+            u8  tmp[64];
+            u8* line = reinterpret_cast<u8*>(&threatAndPpWeights[i]);
+            for (int k = 0; k < 32; ++k)
+                if (forward)
+                    tmp[2 * k] = line[k] ^ 0x80, tmp[2 * k + 1] = line[32 + k] ^ 0x80;
+                else
+                    tmp[k] = line[2 * k] ^ 0x80, tmp[32 + k] = line[2 * k + 1] ^ 0x80;
+            std::memcpy(line, tmp, 64);
+        }
+    }
+#endif
+
     void unpermute_weights() {
+#ifdef IRONFISH_ASM
+        interleave_threat_weights(false);
+#endif
         permute<16>(biases, InversePackusEpi16Order);
         permute<16>(weights, InversePackusEpi16Order);
         permute<8>(threatAndPpWeights, InversePackusEpi16Order);

@@ -483,6 +483,71 @@ sf_always_inline PsqtTile apply_psqt(IndexType                         j,
     return acc;
 }
 
+#ifdef IRONFISH_ASM
+// asm/accumulator.S. The struct layout is known there.
+struct UpdateArgs {
+    const i16* from;
+    i16*       to;
+    const u8*  threatRows;
+    const i32* threatPsqtRows;
+    const u16* added;
+    i64        addedCount;
+    const u16* removed;
+    i64        removedCount;
+    const i32* fromPsqt;
+    i32*       toPsqt;
+    const i16* psqRemoved[2];
+    const i16* psqAdded[2];
+};
+static_assert(sizeof(UpdateArgs) == 112);
+extern "C" __attribute__((ms_abi)) void ironfish_update_accumulator(const UpdateArgs*);
+
+// to = from + threat rows added - threat rows removed (+ psq rows), one perspective
+sf_always_inline void asm_update(const FeatureTransformer&          ft,
+                                 const i16*                         from,
+                                 i16*                               to,
+                                 const i32*                         fromPsqt,
+                                 i32*                               toPsqt,
+                                 const ThreatFeatureSet::IndexList& thrAdded,
+                                 const ThreatFeatureSet::IndexList* thrRemoved,
+                                 const PSQFeatureSet::IndexList*    psqAdded   = nullptr,
+                                 const PSQFeatureSet::IndexList*    psqRemoved = nullptr) {
+    static_assert(Dimensions == 1024 && PSQTBuckets == 8 && sizeof(thrAdded[0]) == 2);
+    auto row = [&](const PSQFeatureSet::IndexList* l, usize i) -> const i16* {
+        return l && l->size() > i ? &ft.weights[(*l)[i] * Dimensions] : nullptr;
+    };
+    const UpdateArgs args{from,
+                          to,
+                          reinterpret_cast<const u8*>(&ft.threatAndPpWeights[0]),
+                          &ft.threatAndPpPsqtWeights[0],
+                          thrAdded.begin(),
+                          thrAdded.ssize(),
+                          thrRemoved ? thrRemoved->begin() : nullptr,
+                          thrRemoved ? thrRemoved->ssize() : 0,
+                          fromPsqt,
+                          toPsqt,
+                          {row(psqRemoved, 0), row(psqRemoved, 1)},
+                          {row(psqAdded, 0), row(psqAdded, 1)}};
+    ironfish_update_accumulator(&args);
+}
+#endif
+
+#ifdef IRONFISH_ASM
+    #ifndef PF_PSQ
+        #define PF_PSQ 2
+    #endif
+// The rows are 2 KB each and rarely in the cache. The hardware prefetcher follows after the first lines.
+sf_always_inline void prefetch_psq_rows(const FeatureTransformer&       ft,
+                                        const PSQFeatureSet::IndexList& list) {
+    for (int i = 0; i < list.ssize(); ++i)
+    {
+        const char* row = reinterpret_cast<const char*>(&ft.weights[list[i] * Dimensions]);
+        for (int k = 0; k < PF_PSQ; ++k)
+            prefetch<PrefetchRw::READ, PrefetchLoc::HIGH>(row + 64 * k * (32 / PF_PSQ));
+    }
+}
+#endif
+
 void apply_combined(Color                              perspective,
                     const FeatureTransformer&          featureTransformer,
                     const AccumulatorState&            from,
@@ -497,6 +562,17 @@ void apply_combined(Color                              perspective,
 
     const auto& fromPsqtAcc = from.psqtAccumulation[perspective];
     auto&       toPsqtAcc   = to.psqtAccumulation[perspective];
+
+#ifdef IRONFISH_ASM
+    alignas(32) i32 psqtStart[PSQTBuckets];
+    PsqtTile        p = load_psqt(0, fromPsqtAcc.data());
+    p = apply_psqt<-1>(0, p, psqRemoved, featureTransformer.psqtWeights.data());
+    p = apply_psqt<+1>(0, p, psqAdded, featureTransformer.psqtWeights.data());
+    store_psqt(0, psqtStart, p);
+    asm_update(featureTransformer, fromAcc.data(), toAcc.data(), psqtStart, toPsqtAcc.data(),
+               thrAdded, &thrRemoved, &psqAdded, &psqRemoved);
+    return;
+#endif
 
     Tile     acc;
     PsqtTile psqt;
@@ -594,16 +670,21 @@ void update_accumulator_incremental_both(const FeatureTransformer& featureTransf
     const auto* threat_pp_base = &featureTransformer.threatAndPpWeights[0];
     const auto  pf_stride      = FeatureTransformer::OutputDimensions;
 
+    PSQFeatureSet::append_changed_indices(WHITE, white_ksq, target_state.dirtyPiece,
+                                          psq_removed[WHITE], psq_added[WHITE]);
+    PSQFeatureSet::append_changed_indices(BLACK, black_ksq, target_state.dirtyPiece,
+                                          psq_removed[BLACK], psq_added[BLACK]);
+#ifdef IRONFISH_ASM
+    for (Color c : {WHITE, BLACK})
+        for (const auto* l : {&psq_removed[c], &psq_added[c]})
+            prefetch_psq_rows(featureTransformer, *l);
+#endif
     ThreatFeatureSet::append_changed_indices_both(
       white_ksq, black_ksq, target_state.dirtyThreats, thr_removed[WHITE], thr_added[WHITE],
       thr_removed[BLACK], thr_added[BLACK], threat_pp_base, pf_stride);
     PairFeatureSet::append_changed_indices_both(
       white_ksq, black_ksq, target_state.dirtyPawnPairs, thr_removed[WHITE], thr_added[WHITE],
       thr_removed[BLACK], thr_added[BLACK], threat_pp_base, pf_stride);
-    PSQFeatureSet::append_changed_indices(WHITE, white_ksq, target_state.dirtyPiece,
-                                          psq_removed[WHITE], psq_added[WHITE]);
-    PSQFeatureSet::append_changed_indices(BLACK, black_ksq, target_state.dirtyPiece,
-                                          psq_removed[BLACK], psq_added[BLACK]);
 
     apply_combined(WHITE, featureTransformer, computed, target_state, psq_added[WHITE],
                    psq_removed[WHITE], thr_added[WHITE], thr_removed[WHITE]);
@@ -841,8 +922,10 @@ void update_accumulator_hybrid(Color                     perspective,
         acc = apply_psq_features<+1>(j, acc, oldRemove, featureTransformer);
         acc = apply_psq_features<-1>(j, acc, oldAdd, featureTransformer);
 
+#ifndef IRONFISH_ASM
         acc = apply_threat_features<-1>(j, acc, thrRemoved, featureTransformer);
         acc = apply_threat_features<+1>(j, acc, thrAdded, featureTransformer);
+#endif
 
         store_tile(j, toAcc.data(), acc);
     }
@@ -862,12 +945,19 @@ void update_accumulator_hybrid(Color                     perspective,
         psqt = apply_psqt<+1>(j, psqt, oldRemove, featureTransformer.psqtWeights.data());
         psqt = apply_psqt<-1>(j, psqt, oldAdd, featureTransformer.psqtWeights.data());
 
+#ifndef IRONFISH_ASM
         psqt =
           apply_psqt<-1>(j, psqt, thrRemoved, featureTransformer.threatAndPpPsqtWeights.data());
         psqt = apply_psqt<+1>(j, psqt, thrAdded, featureTransformer.threatAndPpPsqtWeights.data());
+#endif
 
         store_psqt(j, toPsqtAcc.data(), psqt);
     }
+
+#ifdef IRONFISH_ASM
+    asm_update(featureTransformer, toAcc.data(), toAcc.data(), toPsqtAcc.data(), toPsqtAcc.data(),
+               thrAdded, &thrRemoved);
+#endif
 
     newEntry.pieces  = currentPieces;
     newEntry.pieceBB = pos.pieces();
@@ -928,9 +1018,11 @@ void update_accumulator_refresh_cache(Color                     perspective,
 
         store_tile(j, &entry.accumulation[0], acc);
 
+#ifndef IRONFISH_ASM
         acc = apply_threat_features<+1>(j, acc, active, featureTransformer);
 
         store_tile(j, accumulator.accumulation[perspective].data(), acc);
+#endif
     }
 
     for (IndexType j = 0; j < PSQTBuckets; increment_psqt_index(j))
@@ -942,10 +1034,18 @@ void update_accumulator_refresh_cache(Color                     perspective,
 
         store_psqt(j, entry.psqtAccumulation.data(), psqt);
 
+#ifndef IRONFISH_ASM
         psqt = apply_psqt<+1>(j, psqt, active, featureTransformer.threatAndPpPsqtWeights.data());
 
         store_psqt(j, accumulator.psqtAccumulation[perspective].data(), psqt);
+#endif
     }
+
+#ifdef IRONFISH_ASM
+    asm_update(featureTransformer, entry.accumulation.data(),
+               accumulator.accumulation[perspective].data(), entry.psqtAccumulation.data(),
+               accumulator.psqtAccumulation[perspective].data(), active, nullptr);
+#endif
 }
 
 }
