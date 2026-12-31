@@ -27,8 +27,17 @@ by calculation. Matches at 10 s + 0.1 s, one thread (2027-01-01):
 | asmFish 10 - Stockfish 10 | 2,000 | 599 / 955 / 446 | +26.6 +/- 8.4 |
 
 The result against Stockfish 19 fits the calculation but does not prove IronFish stronger: the uncertainty is larger than
-the lead. All measurements, also of the ideas that
-failed: [docs/assembly.md](docs/assembly.md).
+the lead.
+
+**With 2 to 16 threads IronFish also chooses the cores itself** (Windows, not yet in version 0.1). Windows tends to put two
+search threads on one physical core while others sleep. On a quiet Ryzen 9 9950X3D, nodes per second against Stockfish 19 with
+default settings: 1.19x with 2 threads, 1.36x with 4, 1.48x with 8, 1.26x with 16. This is not assembly, and Stockfish gets the same speed when
+told which cores to use (`NumaPolicy`, for example `0,2,4,6,8,10,12,14`); then the two are within a few per cent again.
+
+Turn it off with `setoption name NumaPolicy value none` when several IronFish with more than one thread **think at the same
+time** (matches with several games at once): they would all take the same cores. Two with 8 threads each lost 25 %.
+
+All measurements, also of the ideas that failed: [docs/assembly.md](docs/assembly.md).
 
 ## Requirements
 The assembly needs AVX-512 with VBMI2 and VNNI (AMD Zen 4 / Zen 5, Intel Ice Lake and newer). It is tuned on an AMD

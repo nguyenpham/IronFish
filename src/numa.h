@@ -697,6 +697,76 @@ class NumaConfig {
     NumaConfig& operator=(const NumaConfig&) = delete;
     NumaConfig& operator=(NumaConfig&&)      = default;
 
+    // IronFish: the cores to use for numThreads threads when the user leaves NumaPolicy on "auto".
+    // Windows likes to run two search threads on the two halves of one physical core while other cores
+    // sleep; measured on a Ryzen 9 9950X3D this costs 15-30 % of the speed (docs/assembly.md). So give
+    // the threads one logical CPU of each core, from as few L3 caches as possible, the largest first.
+    // Returns nothing (= do as Stockfish does) for one thread, for more threads than cores, when the
+    // user restricted the process to some CPUs, with cores of different kinds, or with more than 64 CPUs.
+    static std::optional<NumaConfig> fast_cores([[maybe_unused]] CpuIndex numThreads) {
+#if defined(_WIN64)
+        if (numThreads < 2 || SYSTEM_THREADS_NB > WIN_PROCESSOR_GROUP_SIZE)
+            return std::nullopt;
+
+        const auto allowed = STARTUP_PROCESSOR_AFFINITY.get_combined();
+        if (allowed.has_value() && allowed->size() < SYSTEM_THREADS_NB)
+            return std::nullopt;
+
+        DWORD size = 0;
+        GetLogicalProcessorInformationEx(RelationAll, nullptr, &size);
+        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+            return std::nullopt;
+        std::vector<char> buffer(size);
+        if (!GetLogicalProcessorInformationEx(
+              RelationAll, reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()),
+              &size))
+            return std::nullopt;
+
+        std::vector<KAFFINITY>                   cores;
+        std::vector<std::pair<DWORD, KAFFINITY>> caches;
+        int                                      kind = -1;
+        for (DWORD at = 0; at < size;)
+        {
+            auto* info =
+              reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data() + at);
+            if (info->Relationship == RelationProcessorCore)
+            {
+                if (kind >= 0 && kind != info->Processor.EfficiencyClass)
+                    return std::nullopt;
+                kind = info->Processor.EfficiencyClass;
+                cores.push_back(info->Processor.GroupMask[0].Mask);
+            }
+            else if (info->Relationship == RelationCache && info->Cache.Level == 3)
+                caches.emplace_back(info->Cache.CacheSize, info->Cache.GroupMask.Mask);
+            at += info->Size;
+        }
+        if (numThreads > cores.size() || caches.empty())
+            return std::nullopt;
+
+        std::stable_sort(caches.begin(), caches.end(),
+                         [](const auto& a, const auto& b) { return a.first > b.first; });
+
+        NumaConfig cfg = empty();
+        for (const auto& [_, cacheMask] : caches)
+        {
+            for (KAFFINITY core : cores)
+                if (core & cacheMask)
+                {
+                    CpuIndex c = 0;
+                    while (!((core >> c) & 1))
+                        ++c;
+                    cfg.add_cpu_to_node(NumaIndex{0}, c);
+                }
+            if (cfg.num_cpus() >= numThreads)
+            {
+                cfg.customAffinity = true;  // bind the threads
+                return cfg;
+            }
+        }
+#endif
+        return std::nullopt;
+    }
+
     bool is_cpu_assigned(CpuIndex n) const { return nodeByCpu.count(n) == 1; }
 
     NumaIndex num_numa_nodes() const { return nodes.size(); }

@@ -32,6 +32,8 @@
 - `python tests/pair.py STARTS POSITIONS DEPTH CORE engines...`: the most precise one. All engines live on one core and
   take turns, position by position; every start uses a fresh copy of each file. Repeats within about 1-2 %, even on a PC
   in use. **This one decides.**
+- `python tests/cores.py ROUNDS MOVETIME POSITIONS HASH RESULTS engines...`: many threads on different cores; needs a quiet PC.
+- `python tests/copies.py COPIES STARTS POSITIONS DEPTH CORE engine`: do identical copies differ, and why.
 - `python tests/prof/share.py RUNS DEPTH a.exe b.exe`: where the time goes in two builds, by profile samples. The code
   that is equal in both is the yardstick, so it is less disturbed by other programs. **Do not trust its total**: it once showed 12 % saved
   where the true gain was 1.5 %, because the "equal" code does not take equal time in both builds.
@@ -93,6 +95,56 @@ that could bring:
 **Decision: the search stays in C++.** Code of the search type gained nothing when rewritten, so there is no sign that the
 whole of it would. A likely reason, not proven: this CPU predicts the branches of the compiled code well and runs ahead,
 while code without branches must wait for each result in turn.
+
+### Choosing the cores (2027-01-01)
+Stockfish leaves the choice of cores to Windows. On this CPU (two halves of 8 cores, 96 MB and 32 MB of L3 cache, two logical
+CPUs per core) that is expensive. `tests/cores.py`, quiet PC, 256 MB hash, nodes per second, speed against "free" =
+Windows chooses; median of 3 rounds:
+
+| threads | cores | IronFish 0.1, 6 s searches | IronFish 0.1, 2.5 s | Stockfish 19, 2.5 s |
+|---|---|---|---|---|
+| 2 | cache half, one thread per core | 1.23 | 1.12 | 1.21 |
+| 4 | cache half, one thread per core | 1.40 | 1.33 | 1.33 |
+| 8 | cache half, one thread per core | 1.40 | 1.41 | 1.47 |
+| 8 | all 16 cores, one thread per core | 1.17 | | |
+| 16 | all 16 cores, one thread per core | 1.17 | 1.22 | 1.20 |
+
+With 0.5 s searches: one thread gains 1-3 % at most; the half with the small cache is as good as the other (within 4 %); 16 threads on
+one half of the CPU are no better than free. So the point is **not the big cache, but one thread per physical core** and, up to 8
+threads, staying in one half.
+
+**Built in** (`NumaConfig::fast_cores` in `src/numa.h`, called from `Engine::resize_threads`): with `NumaPolicy` on
+`auto` and 2 or more threads, the threads get one logical CPU of each core, from as few L3 caches as possible, the largest first. It
+uses Windows 11's CPU sets as Stockfish does for NUMA nodes. It does nothing with one thread (many engines in a tournament would
+crowd on the same cores), with more threads than cores, when the user restricted the process to some CPUs, with
+cores of different kinds, with more than 64 logical CPUs, and on other systems.
+
+| threads | new / IronFish 0.1 | new / Stockfish 19, both default | new / Stockfish 19, both on the same cores |
+|---|---|---|---|
+| 2 | 1.12 (1.10-1.23) | 1.19 (1.17-1.36) | 0.97 (0.95-1.05) |
+| 4 | 1.27 (1.25-1.41) | 1.36 (1.27-1.42) | 1.01 (1.00-1.05) |
+| 8 | 1.37 (1.34-1.57) | 1.48 (1.45-1.51) | 1.02 (1.02-1.04) |
+| 16 | 1.22 (1.17-1.25) | 1.26 (1.21-1.27) | 1.01 (1.00-1.01) |
+
+- The last column is the fair comparison of the engines: the gain by choosing cores is open to Stockfish too, by setting `NumaPolicy`.
+- **Two engines thinking at the same time** take the same cores. Together, against version 0.1: 2 x 4 threads 1.35, but 2 x 8 threads
+  **0.75**. For such use: `NumaPolicy none`.
+- Not measured: beside other heavy programs, other CPUs, and the gain in Elo. Speed with many threads turns into strength only partly.
+- One thread: the search is unchanged, 2,497,913 nodes, also after switching from 8 threads back to 1.
+
+### Why identical copies of the program differ in speed (2027-01-01)
+`tests/copies.py` starts byte-identical copies again and again, taking turns on one core.
+
+- About **one copy in seven is 1-4 % slow** (9 of 64 were more than 1 % behind), on both halves of the CPU, and stays so in every start (repeats within
+  0.2-0.3 %). Stockfish 19 has it too.
+- It is not the address in memory: with a fixed load address the slow copies are still there.
+- It is **the physical memory that holds the program's code**. When a process gets a fresh private copy of its code pages
+  (`PRIVATE=.text`), the twin of a slow file runs at full speed, and the luck changes from start to start instead of from file
+  to file. We suppose that unlucky pages push each other out of the L2 cache; that is not proven.
+- **Nothing to gain**: fresh pages are unlucky as well now and then; on average 0.1 % (8 runs, 48 copies). Not built in. If a program file
+  seems slow, copy it. For measurements: several fresh copies, as `tests/pair.py` does.
+- A trap found on the way: two processes of the same file share the network's memory, and the one started second was about 4 % slower in
+  short tests. Probably it still has to map the pages while searching.
 
 ### Why not more
 The profile is flat. The largest single stalls are reads of the hash table, which wait for memory. Stockfish's NNUE code

@@ -246,6 +246,16 @@ bool Engine::set_numa_config_from_option(const std::string& o) {
 
 void Engine::resize_threads() {
     threads.wait_for_search_finished();
+
+    // IronFish: with NumaPolicy "auto" the best cores depend on the number of threads
+    if (std::string(options["NumaPolicy"]) == "auto")
+    {
+        auto fast = NumaConfig::fast_cores(int(options["Threads"]));
+        auto cfg  = fast ? std::move(*fast) : NumaConfig::from_system(DefaultNumaPolicy);
+        if (cfg.to_string() != numaContext.get_numa_config().to_string())
+            numaContext.set_numa_config(std::move(cfg));
+    }
+
     threads.set(numaContext.get_numa_config(), {options, threads, tt, sharedHists, network},
                 updateContext);
 
