@@ -61,11 +61,11 @@ endif
 
 ### Executable name
 ifeq ($(target_windows),yes)
-	EXE = stockfish.exe
+	EXE = ironfish.exe
 else ifneq (,$(findstring wasm,$(ARCH)))
-	EXE = stockfish.js
+	EXE = ironfish.js
 else
-	EXE = stockfish
+	EXE = ironfish
 endif
 
 ### Installation dir definitions
@@ -95,7 +95,17 @@ HEADERS = attacks.h benchmark.h bitboard.h evaluate.h misc.h movegen.h movepick.
 
 OBJS = $(notdir $(SRCS:.cpp=.o))
 
-VPATH = syzygy:nnue:nnue/features
+### IronFish: hand-written assembly (GNU as, Intel syntax), one C++ twin for every function.
+### ironasm=no builds the C++ twins only, i.e. Stockfish's own code: same moves, same node counts.
+ASM_SRCS = $(wildcard asm/*.S)
+ironasm = yes
+
+### Program icon (Windows)
+ifeq ($(target_windows),yes)
+	OBJS += ironfish_icon.o
+endif
+
+VPATH = syzygy:nnue:nnue/features:asm
 
 ### ==========================================================================
 ### Section 2. High-level Configuration
@@ -806,6 +816,11 @@ ifeq ($(vnni512),yes)
 	endif
 endif
 
+ifeq ($(avx512icl)$(ironasm),yesyes)
+	CXXFLAGS += -DIRONFISH_ASM
+	OBJS += $(notdir $(ASM_SRCS:.S=.o))
+endif
+
 ifeq ($(avx512icl),yes)
 	CXXFLAGS += -DUSE_AVX512 -DUSE_VNNI -DUSE_AVX512ICL
 	ifeq ($(comp),$(filter $(comp),gcc clang mingw icx))
@@ -1006,7 +1021,7 @@ endif
 
 help:
 	@echo "" && \
-	echo "To compile stockfish, type: " && \
+	echo "To compile ironfish, type: " && \
 	echo "" && \
 	echo "make -j target [ARCH=arch] [COMP=compiler] [COMPCXX=cxx]" && \
 	echo "" && \
@@ -1208,16 +1223,16 @@ clean: objclean profileclean universalclean
 
 # clean binaries and objects
 objclean:
-	@rm -f stockfish stockfish.exe *.o ./syzygy/*.o ./nnue/*.o ./nnue/features/*.o $(BUILD_SHA_FILE) $(BUILD_DATE_FILE) $(BUILD_DIFFINDEX_FILE)
+	@rm -f ironfish ironfish.exe *.o ./asm/*.o ./syzygy/*.o ./nnue/*.o ./nnue/features/*.o $(BUILD_SHA_FILE) $(BUILD_DATE_FILE) $(BUILD_DIFFINDEX_FILE)
 
 # clean auxiliary profiling files
 profileclean:
 	@rm -rf profdir
 	@rm -f bench.txt *.gcda *.gcno ./syzygy/*.gcda ./nnue/*.gcda ./nnue/features/*.gcda *.s PGOBENCH.out
 	@rm -f stockfish.profdata *.profraw
-	@rm -f stockfish.*args*
-	@rm -f stockfish.*lt*
-	@rm -f stockfish.res
+	@rm -f ironfish.*args*
+	@rm -f ironfish.*lt*
+	@rm -f ironfish.res
 	@rm -f ./-lstdc++.res
 
 universalclean:
@@ -1313,6 +1328,12 @@ config-sanity: net
 
 $(EXE): $(OBJS)
 	+$(CXX) -o $@ $(OBJS) $(LDFLAGS)
+
+ironfish_icon.o: ../assets/ironfish.rc ../assets/ironfish.ico
+	windres -I ../assets -i $< -o $@
+
+%.o: %.S
+	$(CXX) -c -o $@ $<
 
 %.o: %.cpp
 	$(strip $(CXX) $(CPPFLAGS) $(CXXFLAGS)) -c -o $@ $<

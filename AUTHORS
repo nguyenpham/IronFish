@@ -1,3 +1,9 @@
+# IronFish
+Nguyen Pham (project lead)
+Claude (AI agent by Anthropic: assembly code, tests, documents)
+
+IronFish is derived from Stockfish 19. The authors of Stockfish:
+
 # Founders of the Stockfish project and Fishtest infrastructure
 Tord Romstad (romstad)
 Marco Costalba (mcostalba)
