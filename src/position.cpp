@@ -1025,7 +1025,23 @@ void Position::do_move(Move                      m,
         if (m.type_of() == PROMOTION)
             toPc = make_piece(us, m.promotion_type());
 
-        if (captured && m.type_of() != EN_PASSANT)
+#ifdef IRONFISH_ASM
+        if (m.type_of() != EN_PASSANT)
+        {
+            move_threats(pc, from, to, toPc, captured, &dts);
+            if (captured)
+                remove_piece(to);
+            if (pc == toPc)
+                move_piece(from, to);
+            else
+            {
+                remove_piece(from);
+                put_piece(toPc, to);
+            }
+        }
+        else
+#endif
+          if (captured && m.type_of() != EN_PASSANT)
         {
             remove_piece(from, &dts);
             swap_piece(to, toPc, &dts);
@@ -1186,9 +1202,90 @@ void write_multiple_dirties(const Position& p,
 }
 #endif
 
+#ifdef IRONFISH_ASM
+// Tables and interface of asm/if_rays.S
+struct AsmRays {
+    u8       perm[SQUARE_NB][64];
+    u8       flags[64];
+    u8       sliders[64];
+    u8       incoming[8][64];
+    Bitboard outgoing[PIECE_NB];
+    u8       targets[8][64];
+};
+static_assert(offsetof(AsmRays, incoming) == 4224 && offsetof(AsmRays, targets) == 4864);
+
+constexpr AsmRays make_asm_rays() {
+    constexpr int  P = 1, p = 2, N = 4, B = 8, R = 16, Q = 32, K = 64;
+    constexpr int  rays[8][2]    = {{0, 1}, {1, 1}, {1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}};
+    constexpr int  knights[8][2] = {{1, 2}, {2, 1}, {2, -1}, {1, -2}, {-1, -2}, {-2, -1}, {-2, 1}, {-1, 2}};
+    constexpr int  flag[PIECE_NB] = {0, P, N, B, R, Q, K, 0, 0, p, N, B, R, Q, K, 0};
+    constexpr int  target[8]      = {0, N | R, P | p | N | B | R | Q, P | p | N | B | R,
+                                     P | p | N | B | R, P | p | N | B | R | Q, 0, 0};
+    constexpr int  attacker[8]    = {0, N | B | R | Q, 255, N | B | R | Q, 255, N | Q, 0, 0};
+    constexpr Bitboard Near = 0x0202020202020202ULL, Far = 0xfefefefefefefefeULL,
+                       Straight = 0x00ff00ff00ff00ffULL;
+    AsmRays t{};
+
+    for (int i = 0; i < 64; ++i)
+    {
+        const int r = i / 8, d = i % 8;
+        for (int s = 0; s < 64; ++s)
+        {
+            const int f  = s % 8 + (d ? d * rays[r][0] : knights[r][0]);
+            const int rk = s / 8 + (d ? d * rays[r][1] : knights[r][1]);
+            t.perm[s][i] = f >= 0 && f < 8 && rk >= 0 && rk < 8 ? u8(8 * rk + f) : u8(0x80);
+        }
+        t.flags[i]   = u8(flag[i % 16]);
+        t.sliders[i] = u8(!d ? 0 : r % 2 ? B | Q : R | Q);
+        // A white pawn attacks s from below (SE, SW), a black one from above (NE, NW)
+        const int pawns = d == 1 && r % 2 ? (r == 3 || r == 5 ? P : p) : 0;
+        for (int pt = 0; pt < 8; ++pt)
+        {
+            t.incoming[pt][i] = u8(((d ? t.sliders[i] : N) | pawns) & attacker[pt]);
+            t.targets[pt][i]  = u8(target[pt]);
+        }
+    }
+    for (Piece pc : {W_PAWN, W_KNIGHT, W_BISHOP, W_ROOK, W_QUEEN, B_PAWN, B_KNIGHT, B_BISHOP, B_ROOK,
+                     B_QUEEN})
+        t.outgoing[pc] = pc == W_PAWN           ? Near & 0xff0000000000ff00ULL   // NE, NW
+                       : pc == B_PAWN           ? Near & 0x0000ff00ff000000ULL   // SE, SW
+                       : type_of(pc) == KNIGHT  ? ~Far
+                       : type_of(pc) == BISHOP  ? Far & ~Straight
+                       : type_of(pc) == ROOK    ? Far & Straight
+                                                : Far;
+    return t;
+}
+
+extern "C" {
+extern const AsmRays ironfish_rays;
+__attribute__((used)) alignas(64) constexpr AsmRays ironfish_rays = make_asm_rays();
+
+__attribute__((ms_abi)) DirtyThreat*
+ironfish_piece_threats(const Piece*, u32 pieceAdd, u32 s, DirtyThreat*);
+__attribute__((ms_abi)) DirtyThreat*
+ironfish_move_threats(const Piece*, u32 pc, u32 from, DirtyThreat*, u32 to, u32 newPieceAdd);
+__attribute__((ms_abi)) DirtyThreat* ironfish_capture_threats(
+  const Piece*, u32 pc, u32 from, DirtyThreat*, u32 to, u32 newPieceAdd, u32 captured);
+}
+#endif
+
 constexpr bool can_slider_threat(Piece pc, Piece slider) {
     return type_of(pc) != QUEEN || type_of(slider) == QUEEN;
 }
+
+#ifdef IRONFISH_ASM
+// All threats that a move changes (not castling, not en passant). To be called before the move is made
+// on the board: see asm/if_rays.S
+void Position::move_threats(
+  Piece pc, Square from, Square to, Piece newPc, Piece captured, DirtyThreats* const dts) const {
+    DirtyThreat* const out   = dts->list.make_space(0);
+    const u32          added = newPc | 1u << 31;
+    dts->list.make_space(
+      (captured ? ironfish_capture_threats(board.data(), pc, from, out, to, added, captured)
+                : ironfish_move_threats(board.data(), pc, from, out, to, added))
+      - out);
+}
+#endif
 
 template<bool ComputeRay>
 void Position::update_piece_threats(Piece               pc,
@@ -1197,6 +1294,15 @@ void Position::update_piece_threats(Piece               pc,
                                     DirtyThreats* const dts,
                                     // Silence spurious warning on GCC 10
                                     [[maybe_unused]] Bitboard noRaysContaining) const {
+#ifdef IRONFISH_ASM
+    if constexpr (ComputeRay)
+    {
+        DirtyThreat* const out = dts->list.make_space(0);
+        dts->list.make_space(
+          ironfish_piece_threats(board.data(), pc | u32(putPiece) << 31, s, out) - out);
+        return;
+    }
+#endif
     const Bitboard occupied         = pieces();
     const auto [bAttacks, rAttacks] = both_attacks_bb(s, occupied);
     const Bitboard  sliderAttacks   = bAttacks | rAttacks;

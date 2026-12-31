@@ -203,6 +203,10 @@ class Position {
                               Square              s,
                               DirtyThreats* const dts,
                               Bitboard            noRaysContaining = -1ULL) const;
+#ifdef IRONFISH_ASM
+    void move_threats(
+      Piece pc, Square from, Square to, Piece newPc, Piece captured, DirtyThreats* const dts) const;
+#endif
     void move_piece(Square from, Square to, DirtyThreats* const dts = nullptr);
     template<bool Do>
     void do_castling(Color               us,
