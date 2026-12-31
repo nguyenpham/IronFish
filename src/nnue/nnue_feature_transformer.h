@@ -159,7 +159,7 @@ class FeatureTransformer {
     }
 
 #ifdef IRONFISH_ASM
-    // Layout for asm/accumulator.S: in every 64-byte line the bytes of the first accumulator
+    // Layout for asm/if_accumulator.S: in every 64-byte line the bytes of the first accumulator
     // register go to the even places, those of the second to the odd places, biased by +128.
     void interleave_threat_weights(bool forward) {
         for (usize i = 0; i < threatAndPpWeights.size(); i += 64)

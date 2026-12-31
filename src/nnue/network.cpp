@@ -142,6 +142,24 @@ NetworkOutput Network::evaluate(const Position&    pos,
                                 AccumulatorStack&  accumulatorStack,
                                 AccumulatorCaches& cache) const {
 
+#ifdef IRONFISH_ASM
+    static_assert(L1 == 1024 && L2 == 32 && L3 == 32 && WeightScaleBits == 6);
+    static_assert(sizeof(network[0].fc_0) == 128 + 32 * 1024
+                  && sizeof(network[0].fc_1) == 128 + 32 * 64 && sizeof(network[0].fc_2) == 64 + 128);
+
+    accumulatorStack.evaluate(pos, featureTransformer, cache);
+
+    const int   b   = (pos.count<ALL_PIECES>() - 1) / 4;
+    const auto& st  = accumulatorStack.latest();
+    const Color us  = pos.side_to_move();
+    const auto& net = network[b];
+    const i32 psqtV = (st.psqtAccumulation[us][b] - st.psqtAccumulation[~us][b]) / 2;
+    const i32 posV  = NetworkArchitecture::scale_output(
+      ironfish_network(st.accumulation[us].data(), st.accumulation[~us].data(), &net.fc_0,
+                        &net.fc_1, &net.fc_2));
+    return {static_cast<Value>(psqtV / OutputScale), static_cast<Value>(posV / OutputScale)};
+#endif
+
     constexpr u64 alignment = CacheLineSize;
 
     alignas(alignment) TransformedFeatureType transformedFeatures[FeatureTransformer::BufferSize];

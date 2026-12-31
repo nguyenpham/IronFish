@@ -55,6 +55,12 @@ constexpr IndexType LayerStacks = 8;
 static_assert(PSQTBuckets % 8 == 0,
               "Per feature PSQT values cannot be processed at granularity lower than 8 at a time.");
 
+#ifdef IRONFISH_ASM
+// asm/if_network.S: transform + propagate, returns fwdOut
+extern "C" __attribute__((ms_abi)) i32 ironfish_network(
+  const i16* accStm, const i16* accOpp, const void* fc0, const void* fc1, const void* fc2);
+#endif
+
 struct NetworkArchitecture {
     static constexpr IndexType TransformedFeatureDimensions = L1;
     static constexpr int       FC_0_OUTPUTS                 = L2;
@@ -136,6 +142,10 @@ struct NetworkArchitecture {
         i32 skip_0 = buffer.fc_0_out[FC_0_OUTPUTS - 2] - buffer.fc_0_out[FC_0_OUTPUTS - 1];
         fwdOut += skip_0;
 
+        return scale_output(fwdOut);
+    }
+
+    static i32 scale_output(i32 fwdOut) {
         // fwdOut is such that 1.0 is equal to HiddenOneVal*(1<<WeightScaleBits)*2 in
         // quantized form, but we want 1.0 to be equal to 600*OutputScale
         // to make overflow impossible we cast to int64_t

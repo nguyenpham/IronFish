@@ -484,7 +484,7 @@ sf_always_inline PsqtTile apply_psqt(IndexType                         j,
 }
 
 #ifdef IRONFISH_ASM
-// asm/accumulator.S. The struct layout is known there.
+// asm/if_accumulator.S. The struct layout is known there.
 struct UpdateArgs {
     const i16* from;
     i16*       to;

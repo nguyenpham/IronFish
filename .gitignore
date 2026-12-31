@@ -21,7 +21,8 @@ __pycache__/
 tests/syzygy
 tests/bench_tmp.epd
 
-# IronFish
+# IronFish (the assembly is source code: '**/*.s' above would hide it on systems that ignore case)
+!src/asm/*.S
 src/ironfish*
 /run/
 /out/
