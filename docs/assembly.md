@@ -146,6 +146,27 @@ cores of different kinds, with more than 64 logical CPUs, and on other systems.
 - A trap found on the way: two processes of the same file share the network's memory, and the one started second was about 4 % slower in
   short tests. Probably it still has to map the pages while searching.
 
+### More ideas tried (2027-01-01), no gain
+One thread, `tests/pair.py`, cores 12 / 28, against the release build; the same tree in all.
+
+| idea | result |
+|---|---|
+| Smaller code: `-O2` in place of `-O3 -funroll-loops` | **0.93 / 0.92**; the code is only 3 % smaller |
+| `-O2 -funroll-loops` | 0.97 / 0.96 |
+| `-O3` without loop unrolling | 1.01 / 1.00 |
+| `-fipa-pta` | 1.01 / 0.99 |
+| Functions on 64 bytes, loops on 32 | 1.01 / 0.99 |
+| More inlining | 0.99 / 1.00 |
+| The same build made again (shows the noise) | 1.00 / 1.00 |
+| Skip in-between accumulators | not built, see below |
+
+**In-between accumulators.** When a position is evaluated and the ones before it were not, Stockfish computes every accumulator on
+the way. A copy of the engine with counters (`bench 16 1 13`; at depth 17 the same picture) shows 2.2 million updates, 528,000 of them
+in-between ones, and only 36 % of these are ever used again. One step could go over them and also save the rows that one move adds and the next one
+removes. That saves about 4 weight rows each time, but costs 8 or more whenever the skipped result is needed after all.
+Reuse is 27-48 % at every distance, so distance does not tell which ones to skip. By this count at most 0.5 % of the
+whole engine; not worth the code.
+
 ### Why not more
 The profile is flat. The largest single stalls are reads of the hash table, which wait for memory. Stockfish's NNUE code
 is already written with AVX-512 intrinsics, and profiling (PGO) already does for its search part of what assembly would.
