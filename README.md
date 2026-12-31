@@ -13,8 +13,12 @@ assembly, one at a time.
 (`bench 16 1 13`: 2,497,913 nodes). So any difference in strength comes from speed alone.
 
 ## Status
-Work in progress. The first commit is Stockfish 19 unchanged; everything after it is IronFish. What is in assembly,
-and what it gains, is in [docs/assembly.md](docs/assembly.md).
+Version 0.1. In assembly: the NNUE accumulator updates, the network, the threat lists and the scoring of quiet moves.
+The search itself is still Stockfish's C++.
+
+**About 2-3 % faster than Stockfish 19** (both built with profiling, same PC, same search tree). That is worth only 2-3 Elo
+by calculation; matches against Stockfish 19 and asmFish are still to be played. All measurements, also of the ideas that
+failed: [docs/assembly.md](docs/assembly.md).
 
 ## Requirements
 The assembly needs AVX-512 with VBMI2 and VNNI (AMD Zen 4 / Zen 5, Intel Ice Lake and newer). It is tuned on an AMD

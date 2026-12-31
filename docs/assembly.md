@@ -29,5 +29,39 @@
 - `sh tests/build.sh dev` / `cpp` / `pgo`: assembly, C++ twins only, release build.
 - `python tests/same.py a.exe b.exe positions.epd COUNT DEPTH`: nodes, score and best line must be equal.
 - `python tests/speed.py ROUNDS DEPTH CORE engines...`: CPU cycles per node, engines in turn, start-up subtracted.
+- `python tests/pair.py STARTS POSITIONS DEPTH CORE engines...`: the most precise one. All engines live on one core and
+  take turns, position by position; every start uses a fresh copy of each file. Repeats within about 1-2 %, even on a PC
+  in use. **This one decides.**
 - `python tests/prof/share.py RUNS DEPTH a.exe b.exe`: where the time goes in two builds, by profile samples. The code
-  that is equal in both is the yardstick, so it is less disturbed by other programs. Indicative only: speed.py decides.
+  that is equal in both is the yardstick, so it is less disturbed by other programs. **Do not trust its total**: it once showed 12 % saved
+  where the true gain was 1.5 %, because the "equal" code does not take equal time in both builds.
+
+## Results (2026-12-31, version 0.1)
+Ryzen 9 9950X3D, Windows 11, `tests/pair.py`, a game running on the same PC. Speed relative to the first line; median and
+range over 3 starts, 22 positions, depth 13. Same tree in all.
+
+| build | cores with 3D cache (core 12) | other half (core 28) |
+|---|---|---|
+| Stockfish 19, GCC 16.2, `profile-build` | 1.000 | 1.000 |
+| Stockfish 19, Clang, `profile-build` | 1.011 (0.995-1.020) | 0.999 (0.995-1.004) |
+| **IronFish 0.1**, GCC, `profile-build` | **1.033** (1.026-1.045) | **1.016** (1.016-1.037) |
+| IronFish 0.1, Clang, `profile-build` | 1.030 (1.026-1.054) | 1.012 (0.999-1.030) |
+
+So IronFish is about **2-3 % faster than Stockfish 19**, in every start of this run. By calculation that is 2-3 Elo at
+10+0.1. It is at the low end of our forecast (3-10 %).
+
+### Tried, no gain
+| idea | result |
+|---|---|
+| Fetch the weight rows already in `do_move`, before the hash table is read | **5-6 % slower**: many of them are never needed |
+| Prefetch 4 lines of each threat row instead of 1 | 0.99-1.00 |
+| `-march=znver5`, `-mtune=znver5 -fno-unroll-loops` | 0.99-1.01 |
+| Clang instead of GCC | plain build 4.5 % faster than plain GCC, but equal after profiling |
+| Linux calling convention for the hot C++ functions on Windows | 0.99-1.00. So the calling convention alone does not explain asmFish's 20 %, as `study.md` supposed |
+| Store the threat rows in order of use, to touch fewer memory pages | not built: counting showed only 4,700 -> 4,200 pages for 90 % of the uses |
+
+### Why not more
+The profile is flat. The largest single stalls are reads of the hash table, which wait for memory. Stockfish's NNUE code
+is already written with AVX-512 intrinsics, and profiling (PGO) already does for its search part of what assembly would.
+What is left is the search itself (about a quarter of the time), as one hand-written program with fixed registers: the
+asmFish way, with its cost in maintenance.

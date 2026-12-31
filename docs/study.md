@@ -47,7 +47,8 @@ comparison. CPU cycles of the process, start-up cost subtracted, 3 rounds, `benc
 
 **Where the gain comes from** (reading the source): position, search state and thread stay in fixed registers through the
 whole program, and functions do not follow the Windows calling convention. asmFish's own FAQ gives this as the reason
-for not mixing with C++. That the calling convention is the main cause is our reading, not measured: phase 1 tests it.
+for not mixing with C++. That the calling convention is the main cause was our reading. Tested later on
+IronFish: switching the hot C++ functions to the Linux convention gained nothing ([assembly.md](assembly.md)).
 
 ## 4. Why Stockfish 19 offers less
 Profile of the official `profile-build` (avx512icl), 6,573 samples:

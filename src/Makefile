@@ -1332,8 +1332,10 @@ $(EXE): $(OBJS)
 ironfish_icon.o: ../assets/ironfish.rc ../assets/ironfish.ico
 	windres -I ../assets -i $< -o $@
 
+# The GNU assembler; the one inside Clang does not accept all of our macros
+ASMCXX ?= $(if $(filter clang,$(COMP)),g++,$(CXX))
 %.o: %.S
-	$(CXX) -c -o $@ $<
+	$(ASMCXX) $(ASMFLAGS) -c -o $@ $<
 
 %.o: %.cpp
 	$(strip $(CXX) $(CPPFLAGS) $(CXXFLAGS)) -c -o $@ $<
