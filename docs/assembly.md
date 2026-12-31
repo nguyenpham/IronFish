@@ -50,6 +50,22 @@ range over 3 starts, 22 positions, depth 13. Same tree in all.
 So IronFish is about **2-3 % faster than Stockfish 19**, in every start of this run. By calculation that is 2-3 Elo at
 10+0.1. It is at the low end of our forecast (3-10 %).
 
+### Matches (night of 2026-12-31 to 2027-01-01)
+10 s + 0.1 s, 1 thread, 16 MB hash, 10 games at a time, book UHO_4060_v4, both colours per opening; both engines
+profile builds of the same compiler.
+
+| match | games | won / drawn / lost | Elo (95 %) |
+|---|---|---|---|
+| IronFish 0.1 - Stockfish 19 | 1,600 | 434 / 752 / 414 | +4.3 +/- 7.9 |
+| IronFish 0.1 - asmFish 10 | 100 | 80 / 19 / 1 | +372 +/- 71 |
+| Stockfish 19 - asmFish 10 | 100 | 75 / 25 / 0 | +338 +/- 56 |
+
+* No illegal moves, crashes or time losses: the assembly is sound in real games.
+* +4.3 agrees with the 2-3 Elo expected from the speed, but zero is well inside the uncertainty. Showing 2-3 Elo needs
+  far more games (see [study.md](study.md), section 6).
+* The 34 Elo between the two asmFish rows is noise of 100-game matches, not a difference between the engines.
+* One block of 200 games was interrupted because the PC was in use; it was thrown away whole.
+
 ### Tried, no gain
 | idea | result |
 |---|---|

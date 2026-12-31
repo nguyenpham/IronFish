@@ -1,10 +1,10 @@
 # asmFish, and what assembly can give Stockfish 19
 
 Written 2026-12-31, before IronFish had any assembly. PC: Ryzen 9 9950X3D, Windows 11, GCC 16.2.
-Numbers marked (P) are preliminary: a few rounds on a PC that was in use.
+The figures of section 3 were measured again in the quiet night that followed, and a match was added.
 
 ## 1. Short answer
-* asmFish did stop in 2019 for lack of time, and it really was faster: about 1.2x Stockfish 10 (P), even against
+* asmFish did stop in 2019 for lack of time, and it really was faster: about 1.2x Stockfish 10, even against
   today's compilers.
 * The same gain is not available on Stockfish 19. Forecast: 1.03x-1.10x, about 3-11 Elo at 10+0.1.
 * Do not update asmFish. Start from Stockfish 19 and replace it function by function, with the same node count after
@@ -29,18 +29,31 @@ Published gains, none checked by us: 10-16 % (Milos, Nov 2016, AMD), 16 % agains
 Nov 2017), "around +20 Elo" (Ipmanchess), +45 Elo (PaulieD, 3000 games at 20"+0.2" on a laptop, Nov 2016). One match
 of 100 long games went 15:6 to Stockfish (S. Ham, 2019): too few games to show anything.
 
-## 3. asmFish 10 against Stockfish 10, measured (P)
+## 3. asmFish 10 against Stockfish 10, measured
 Both search **the same tree** (3,939,338 nodes at depth 13; 13,604,984 at depth 16), so time per node is a fair
-comparison. CPU cycles of the process, start-up cost subtracted, 3 rounds, `bench 16 1 16`:
+comparison. CPU cycles of the process, start-up cost subtracted, alternating rounds, one engine at a time,
+`bench 16 1 16`, night of 2026-12-31 with nobody using the PC:
 
-| build | cycles/node, median | speed |
-|---|---|---|
-| Stockfish 10, official `profile-build`, GCC 16.2 | 1340 | 1.00 |
-| the same with `-march=native -flto` | 1358 | 0.97 |
-| Clang, `-march=native -flto` | 1347 | 0.97 |
-| **asmFish 10 (bmi2)** | 1153 | **1.19** |
-| the same file, second copy | 1116 | **1.20** |
+| build | cycles/node, median | speed, median | range of rounds |
+|---|---|---|---|
+| Stockfish 10, official `profile-build`, GCC 16.2 | 962 | 1.00 | |
+| the same file, second copy | 961 | 1.00 | 0.98-1.02 |
+| Clang, native | 940 | 1.03 | 1.02-1.03 |
+| **asmFish 10 (bmi2)** | 802 | **1.19** | 1.08-1.21 |
+| the same file, second copy | 822 | **1.16** | 1.15-1.21 |
 
+**Match**, 10 s + 0.1 s, 1 thread, 16 MB hash, 10 games at a time, unbalanced opening book UHO_4060_v4, each opening
+played with both colours:
+
+| match | games | won / drawn / lost | score | Elo (95 %) |
+|---|---|---|---|---|
+| **asmFish 10 - Stockfish 10** | 2,000 | 599 / 955 / 446 | 53.8 % | **+26.6 +/- 8.4** |
+
+No illegal moves, crashes or time losses. asmFish really is stronger, and by about as much as people reported at the time.
+The opponent was the GCC profile build, not the 3 % faster Clang one. Blocks of 200 games that were interrupted because
+the PC was in use were thrown away whole.
+
+* An earlier run on a PC in use gave 1.19-1.20 with higher cycle counts for all engines.
 * Other runs gave 1.11-1.22. A separate hand-made PGO build with proof that the profile was used (20 of 20 files) did not
   close the gap, so this is not a badly built Stockfish.
 * The binaries were the ones shipped in the asmFish repository.
@@ -64,7 +77,7 @@ Profile of the official `profile-build` (avx512icl), 6,573 samples:
 | the rest, incl. 1.5 % loading the net | about 8.5 % |
 
 1. **42 % is already near assembly**: SIMD intrinsics, AVX-512 VNNI. Little is left there.
-2. **PGO already helps Stockfish 19** by about 6-10 % (P); it gave Stockfish 10 nothing. Part of what asmFish won by hand
+2. **PGO already helps Stockfish 19** by about 6 % (measured in the quiet night); it gave Stockfish 10 nothing. Part of what asmFish won by hand
    is taken.
 3. Part of the time is waiting for memory (network weights, hash table). Assembly does not shorten that. Not measured.
 

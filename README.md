@@ -17,7 +17,17 @@ Version 0.1. In assembly: the NNUE accumulator updates, the network, the threat 
 The search itself stays Stockfish's C++: tests showed no gain there.
 
 **About 2-3 % faster than Stockfish 19** (both built with profiling, same PC, same search tree). That is worth only 2-3 Elo
-by calculation; matches against Stockfish 19 and asmFish are still to be played. All measurements, also of the ideas that
+by calculation. Matches at 10 s + 0.1 s, one thread (2027-01-01):
+
+| match | games | won / drawn / lost | Elo (95 %) |
+|---|---|---|---|
+| IronFish 0.1 - Stockfish 19 | 1,600 | 434 / 752 / 414 | +4.3 +/- 7.9 |
+| IronFish 0.1 - asmFish 10 | 100 | 80 / 19 / 1 | +372 +/- 71 |
+| Stockfish 19 - asmFish 10 | 100 | 75 / 25 / 0 | +338 +/- 56 |
+| asmFish 10 - Stockfish 10 | 2,000 | 599 / 955 / 446 | +26.6 +/- 8.4 |
+
+The result against Stockfish 19 fits the calculation but does not prove IronFish stronger: the uncertainty is larger than
+the lead. All measurements, also of the ideas that
 failed: [docs/assembly.md](docs/assembly.md).
 
 ## Requirements
