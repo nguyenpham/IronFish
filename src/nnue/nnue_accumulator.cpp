@@ -633,7 +633,8 @@ void update_accumulator_incremental(Color                     perspective,
     if constexpr (Forward)
     {
         ThreatFeatureSet::append_changed_indices(perspective, ksq, dirtyThreats, thrRemoved,
-                                                 thrAdded, threatPpBase, pfStride);
+                                                 thrAdded, threatPpBase, pfStride,
+        featureTransformer.threatAndPpPsqtWeights.data());
         PairFeatureSet::append_changed_indices(perspective, ksq, dirtyPawnPairs, thrRemoved,
                                                thrAdded, threatPpBase, pfStride);
         PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqRemoved, psqAdded);
@@ -641,7 +642,8 @@ void update_accumulator_incremental(Color                     perspective,
     else
     {
         ThreatFeatureSet::append_changed_indices(perspective, ksq, dirtyThreats, thrAdded,
-                                                 thrRemoved, threatPpBase, pfStride);
+                                                 thrRemoved, threatPpBase, pfStride,
+        featureTransformer.threatAndPpPsqtWeights.data());
         PairFeatureSet::append_changed_indices(perspective, ksq, dirtyPawnPairs, thrAdded,
                                                thrRemoved, threatPpBase, pfStride);
         PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqAdded, psqRemoved);
@@ -681,7 +683,8 @@ void update_accumulator_incremental_both(const FeatureTransformer& featureTransf
 #endif
     ThreatFeatureSet::append_changed_indices_both(
       white_ksq, black_ksq, target_state.dirtyThreats, thr_removed[WHITE], thr_added[WHITE],
-      thr_removed[BLACK], thr_added[BLACK], threat_pp_base, pf_stride);
+      thr_removed[BLACK], thr_added[BLACK], threat_pp_base, pf_stride,
+        featureTransformer.threatAndPpPsqtWeights.data());
     PairFeatureSet::append_changed_indices_both(
       white_ksq, black_ksq, target_state.dirtyPawnPairs, thr_removed[WHITE], thr_added[WHITE],
       thr_removed[BLACK], thr_added[BLACK], threat_pp_base, pf_stride);
@@ -889,7 +892,8 @@ void update_accumulator_hybrid(Color                     perspective,
     const auto*                 threatPpBase = &featureTransformer.threatAndPpWeights[0];
     IndexType                   pfStride     = FeatureTransformer::OutputDimensions;
     ThreatFeatureSet::append_changed_indices(perspective, newKsq, target.dirtyThreats, thrRemoved,
-                                             thrAdded, threatPpBase, pfStride);
+                                             thrAdded, threatPpBase, pfStride,
+        featureTransformer.threatAndPpPsqtWeights.data());
     PairFeatureSet::append_changed_indices(perspective, newKsq, target.dirtyPawnPairs, thrRemoved,
                                            thrAdded, threatPpBase, pfStride);
 

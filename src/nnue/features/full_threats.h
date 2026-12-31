@@ -82,7 +82,8 @@ class FullThreats {
                                        IndexList&              removed,
                                        IndexList&              added,
                                        const ThreatWeightType* prefetchBase   = nullptr,
-                                       IndexType               prefetchStride = 0);
+                                       IndexType               prefetchStride = 0,
+        const void* psqtBase = nullptr);
 
     static void append_changed_indices_both(Square                  white_ksq,
                                             Square                  black_ksq,
@@ -92,7 +93,8 @@ class FullThreats {
                                             IndexList&              black_removed,
                                             IndexList&              black_added,
                                             const ThreatWeightType* prefetchBase   = nullptr,
-                                            IndexType               prefetchStride = 0);
+                                            IndexType               prefetchStride = 0,
+        const void* psqtBase = nullptr);
 };
 
 }  // namespace Stockfish::Eval::NNUE::Features

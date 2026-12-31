@@ -256,18 +256,64 @@ void FullThreats::append_active_indices(Color perspective, const Position& pos, 
     }
 }
 
-// Prefetch a threat row (1 KB). Stockfish asks for the first line only, to an outer cache level.
-#ifndef PF_THR
-    #define PF_THR 0
-#endif
-static sf_always_inline void prefetch_row(const char* row) {
-#if defined(IRONFISH_ASM) && PF_THR > 0
-    for (int k = 0; k < PF_THR; ++k)
-        prefetch<PrefetchRw::READ, PrefetchLoc::HIGH>(row + 64 * k * (16 / PF_THR));
-#else
-    prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(row);
-#endif
+#ifdef IRONFISH_ASM
+
+// Tables and interface of asm/if_threats.S. "attacks" and "offset" replace index_lut2 (64 KB) and offsets.
+struct AsmThreatTable {
+    struct Entry {
+        u64 attacks;
+        u32 offset, unused;
+    };
+    Entry entry[PIECE_NB][SQUARE_NB];
+    u32   lut1[PIECE_NB][PIECE_NB][2];
+};
+static_assert(offsetof(AsmThreatTable, lut1) == 16384);
+
+constexpr AsmThreatTable make_asm_threat_table() {
+    AsmThreatTable t{};
+    for (Piece pc : AllPieces)
+    {
+        for (Square s = SQ_A1; s <= SQ_H8; ++s)
+        {
+            t.entry[pc][s].attacks =
+              Attacks::PseudoAttacks[type_of(pc) == PAWN ? int(color_of(pc)) : int(type_of(pc))][s];
+            t.entry[pc][s].offset = offsets[pc][s];
+        }
+        for (Piece attacked : AllPieces)
+            for (int k = 0; k < 2; ++k)
+                t.lut1[pc][attacked][k] = index_lut1[pc][attacked][k];
+    }
+    return t;
 }
+
+alignas(64) constexpr AsmThreatTable asm_threat_table = make_asm_threat_table();
+
+struct AsmThreatArgs {
+    const void* table;
+    const void* rows;
+    const void* psqtRows;
+    u32         mask[2];
+    u16*        end[4];
+};
+static_assert(offsetof(AsmThreatArgs, end) == 32 && FullThreats::Dimensions == 59808
+              && sizeof(DirtyThreat) == 4);
+
+extern "C" __attribute__((ms_abi)) void
+ironfish_threat_indices(const DirtyThreat*, const DirtyThreat*, AsmThreatArgs*);
+extern "C" __attribute__((ms_abi)) void
+ironfish_threat_indices_both(const DirtyThreat*, const DirtyThreat*, AsmThreatArgs*);
+
+static sf_always_inline u32 asm_threat_mask(Color perspective, Square ksq) {
+    const u32 orientation = u8(FullThreats::OrientTBL[ksq] ^ (56 * perspective));
+    return orientation | orientation << 8 | (perspective == BLACK ? 0x00880000u : 0u);
+}
+
+static sf_always_inline u16* list_end(FullThreats::IndexList& l) { return l.make_space(0); }
+static sf_always_inline void set_end(FullThreats::IndexList& l, const u16* end) {
+    l.make_space(usize(end - l.end()));
+}
+
+#endif
 
 // Get a list of indices for recently changed features
 
@@ -277,7 +323,24 @@ void FullThreats::append_changed_indices(Color                   perspective,
                                          IndexList&              removed,
                                          IndexList&              added,
                                          const ThreatWeightType* prefetchBase,
-                                         IndexType               prefetchStride) {
+                                         IndexType               prefetchStride,
+                                         [[maybe_unused]] const void* psqtBase) {
+
+#ifdef IRONFISH_ASM
+    if (psqtBase)
+    {
+        assert(prefetchBase && prefetchStride == 1024);
+        AsmThreatArgs args{&asm_threat_table,
+                           prefetchBase,
+                           psqtBase,
+                           {asm_threat_mask(perspective, ksq), 0},
+                           {list_end(removed), list_end(added), nullptr, nullptr}};
+        ironfish_threat_indices(diff.list.begin(), diff.list.end(), &args);
+        set_end(removed, args.end[0]);
+        set_end(added, args.end[1]);
+        return;
+    }
+#endif
 
     for (const auto& dirty : diff.list)
     {
@@ -291,7 +354,7 @@ void FullThreats::append_changed_indices(Color                   perspective,
         const IndexType index  = make_index(perspective, attacker, from, to, attacked, ksq);
 
         if (prefetchBase)
-            prefetch_row(reinterpret_cast<const char*>(
+            prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(reinterpret_cast<const void*>(
               reinterpret_cast<uintptr_t>(prefetchBase) + uintptr_t(index) * prefetchStride));
         insert.push_back_if_lt(index, Dimensions);
     }
@@ -305,7 +368,27 @@ void FullThreats::append_changed_indices_both(Square                  white_ksq,
                                               IndexList&              black_removed,
                                               IndexList&              black_added,
                                               const ThreatWeightType* prefetchBase,
-                                              IndexType               prefetchStride) {
+                                              IndexType               prefetchStride,
+                                              [[maybe_unused]] const void* psqtBase) {
+
+#ifdef IRONFISH_ASM
+    if (psqtBase)
+    {
+        assert(prefetchBase && prefetchStride == 1024);
+        AsmThreatArgs args{&asm_threat_table,
+                           prefetchBase,
+                           psqtBase,
+                           {asm_threat_mask(WHITE, white_ksq), asm_threat_mask(BLACK, black_ksq)},
+                           {list_end(white_removed), list_end(white_added), list_end(black_removed),
+                            list_end(black_added)}};
+        ironfish_threat_indices_both(diff.list.begin(), diff.list.end(), &args);
+        set_end(white_removed, args.end[0]);
+        set_end(white_added, args.end[1]);
+        set_end(black_removed, args.end[2]);
+        set_end(black_added, args.end[3]);
+        return;
+    }
+#endif
 
     for (const auto& dirty : diff.list)
     {
@@ -323,9 +406,9 @@ void FullThreats::append_changed_indices_both(Square                  white_ksq,
 
         if (prefetchBase)
         {
-            prefetch_row(reinterpret_cast<const char*>(
+            prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(reinterpret_cast<const void*>(
               reinterpret_cast<uintptr_t>(prefetchBase) + uintptr_t(white_index) * prefetchStride));
-            prefetch_row(reinterpret_cast<const char*>(
+            prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(reinterpret_cast<const void*>(
               reinterpret_cast<uintptr_t>(prefetchBase) + uintptr_t(black_index) * prefetchStride));
         }
 
