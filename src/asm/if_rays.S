@@ -13,6 +13,8 @@
     u32* ironfish_move_threats(board, old piece, from, out, to, new piece | 1 << 31)      no capture
     u32* ironfish_capture_threats(board, old piece, from, out, to, new piece | 1 << 31, captured)
          a whole move; board = before the move (const Piece*, 64 bytes)
+    The last two also take  const CheckArgs*  (7th argument is "captured", 8th this one) and write the blockers,
+    pinners and check squares of the position after the move (C++ twin: Position::set_check_info).
     All return the end of the list. Up to 16 entries are written past it. ms_abi.
 
     The board is loaded once, before the move is made on it: a 64-byte load just after a store of one
@@ -27,6 +29,7 @@
     .set SLIDERS, 4160                  /* sliders that attack s from this place */
     .set INCOMING, 4224                 /* [type on s]: all attackers that count */
     .set OUTGOING, 4736                 /* [piece]: places that it attacks */
+    .set INVERSE, 5376                  /* [s][square]: its place in the ray order of s, 0 = on no line */
     .set TARGETS, 4864                  /* [type]: 64 x the pieces that count as attacked */
 
     .macro setup
@@ -220,6 +223,116 @@
     mov       r8d, [rsp + ARG5]
     .endm
 
+    /* bytes with any bit set -> 0xff */
+    .macro full_any out, in, tmp
+    mov   \out, \in
+    and   \out, r15
+    add   \out, r15
+    or    \out, \in
+    and   \out, r13
+    mov   \tmp, \out
+    add   \out, \out
+    shr   \tmp, 7
+    sub   \out, \tmp
+    .endm
+
+    /* ray-order bits -> board bits, to memory */
+    .macro to_board bits, mem
+    kmovq     k5, \bits
+    vpmovm2b  zmm20, k5
+    vpermb    zmm20, zmm22, zmm20
+    vpmovb2m  k5, zmm20
+    kmovq     \mem, k5
+    .endm
+
+    /* The king of one colour on r8d; r10 = its colour. "Snipers" are enemy sliders on their own lines. On each line:
+       if exactly one other piece stands before a sniper, it is a blocker, and if it has the king's colour the sniper
+       is a pinner. own = 1: also the squares from which a bishop, rook or queen would give check to this king */
+    .macro king own
+    mov       eax, r8d
+    shl       eax, 6
+    vmovdqa64 zmm16, [r11 + rax + PERM]
+    vmovdqa64 zmm22, [r11 + rax + INVERSE]
+    vpmovb2m  k1, zmm16
+    knotq     k1, k1
+    vpermb    zmm17{k1}{z}, zmm16, zmm26
+    vmovdqa64 zmm18, [r11 + FLAGS]
+    vptestmb  k2, zmm17, zmm17
+    vpshufb   zmm18, zmm18, zmm17
+    vptestmb  k4, zmm17, zmm28
+    vptestmb  k3, zmm18, [r11 + SLIDERS]
+    mov       rdx, r10
+    neg       rdx
+    kmovq     rbx, k4
+    kmovq     rax, k2
+    kmovq     rcx, k3
+    xor       rdx, rbx                          /* pieces of the other colour (also set: empty squares) */
+    and       rax, r12                          /* all pieces on the lines */
+    and       rcx, rdx                          /* snipers */
+    andn      rbx, rcx, rax                     /* the others */
+    mov       rsi, rbx
+    or        rsi, r13
+    mov       rdi, rsi
+    sub       rdi, r14
+    xor       rdi, rsi                          /* up to the first of the others */
+    mov       rsi, rdi
+    and       rsi, rbx                          /* the first */
+    xor       rbx, rsi
+    or        rbx, r13
+    mov       rbp, rbx
+    sub       rbp, r14
+    xor       rbp, rbx                          /* up to the second */
+    andn      rbp, rdi, rbp
+    and       rbp, rcx                          /* snipers between the first and the second */
+    full_any  rdi, rbp, rbx
+    and       rdi, rsi                          /* blockers */
+    andn      rsi, rdx, rdi                     /* those of the king's colour */
+    full_any  rbx, rsi, rcx
+    and       rbx, rbp                          /* pinners */
+    mov       rcx, [rsp + ARG5 + 24]
+    mov       rcx, [rcx]
+    to_board  rdi, "[rcx + 8 * r10]"
+    xor       r10d, 1
+    to_board  rbx, "[rcx + 8 * r10 + 16]"
+    .if \own
+    or        rax, r13
+    mov       rdx, rax
+    sub       rdx, r14
+    xor       rdx, rax
+    kmovq     rax, k1
+    and       rdx, r12
+    and       rdx, rax
+    movabs    rax, 0x00ff00ff00ff00ff
+    andn      rbx, rax, rdx
+    and       rax, rdx
+    to_board  rbx, "[rcx + 56]"
+    to_board  rax, "[rcx + 64]"
+    to_board  rdx, "[rcx + 72]"
+    .endif
+    .endm
+
+    .macro checks
+    mov       r8d, [rsp + ARG5]
+    mov       edx, [rsp + ARG5 + 8]
+    mov       eax, 1
+    shlx      rax, rax, r8
+    kmovq     k1, rax
+    vpbroadcastb zmm26{k1}, edx                 /* the board after the move */
+    mov       eax, 0x08080808
+    vpbroadcastd zmm28, eax
+    movabs    r12, 0xfefefefefefefefe
+    movabs    r13, 0x8080808080808080
+    movabs    r14, 0x0101010101010101
+    movabs    r15, 0x7f7f7f7f7f7f7f7f
+    mov       rcx, [rsp + ARG5 + 24]
+    mov       r10d, [rcx + 8]
+    mov       r8d, [rcx + 12]
+    king 1
+    mov       rcx, [rsp + ARG5 + 24]
+    mov       r8d, [rcx + 16]
+    king 0
+    .endm
+
     .globl ironfish_piece_threats
     .p2align 6
 ironfish_piece_threats:
@@ -241,6 +354,7 @@ ironfish_move_threats:
     setup
     direct
     discovered 1, xmm27
+    checks
     leave_
 
     .globl ironfish_capture_threats
@@ -256,6 +370,7 @@ ironfish_capture_threats:
     direct
     mov   edx, [rsp + ARG5 + 8]
     direct
+    checks
     leave_
 #ifdef __ELF__
     .section .note.GNU-stack,"",@progbits

@@ -1064,7 +1064,18 @@ void Position::do_move(Move                      m,
     sideToMove = ~sideToMove;
 
     // Update king attacks used for fast check detection
-    set_check_info();
+#ifdef IRONFISH_ASM
+    if (m.type_of() == NORMAL || m.type_of() == PROMOTION)
+    {
+        // The rest is done in move_threats()
+        const Square ksq         = square<KING>(us);
+        st->checkSquares[PAWN]   = attacks_bb<PAWN>(ksq, us);
+        st->checkSquares[KNIGHT] = attacks_bb<KNIGHT>(ksq);
+        st->checkSquares[KING]   = 0;
+    }
+    else
+#endif
+        set_check_info();
 
     // Calculate the repetition info. It is the ply distance from the previous
     // occurrence of the same position, negative in the 3-fold case, or zero
@@ -1211,8 +1222,17 @@ struct AsmRays {
     u8       incoming[8][64];
     Bitboard outgoing[PIECE_NB];
     u8       targets[8][64];
+    u8       inverse[SQUARE_NB][SQUARE_NB];
 };
-static_assert(offsetof(AsmRays, incoming) == 4224 && offsetof(AsmRays, targets) == 4864);
+static_assert(offsetof(AsmRays, incoming) == 4224 && offsetof(AsmRays, targets) == 4864
+              && offsetof(AsmRays, inverse) == 5376);
+
+struct CheckArgs {
+    Bitboard* blockers;  // st->blockersForKing; pinners and checkSquares follow it
+    u32       us, ourKing, theirKing;
+};
+static_assert(offsetof(StateInfo, pinners) == offsetof(StateInfo, blockersForKing) + 16
+              && offsetof(StateInfo, checkSquares) == offsetof(StateInfo, blockersForKing) + 32);
 
 constexpr AsmRays make_asm_rays() {
     constexpr int  P = 1, p = 2, N = 4, B = 8, R = 16, Q = 32, K = 64;
@@ -1234,6 +1254,8 @@ constexpr AsmRays make_asm_rays() {
             const int f  = s % 8 + (d ? d * rays[r][0] : knights[r][0]);
             const int rk = s / 8 + (d ? d * rays[r][1] : knights[r][1]);
             t.perm[s][i] = f >= 0 && f < 8 && rk >= 0 && rk < 8 ? u8(8 * rk + f) : u8(0x80);
+            if (d && t.perm[s][i] != 0x80)
+                t.inverse[s][t.perm[s][i]] = u8(i);
         }
         t.flags[i]   = u8(flag[i % 16]);
         t.sliders[i] = u8(!d ? 0 : r % 2 ? B | Q : R | Q);
@@ -1263,9 +1285,9 @@ __attribute__((used)) alignas(64) constexpr AsmRays ironfish_rays = make_asm_ray
 __attribute__((ms_abi)) DirtyThreat*
 ironfish_piece_threats(const Piece*, u32 pieceAdd, u32 s, DirtyThreat*);
 __attribute__((ms_abi)) DirtyThreat*
-ironfish_move_threats(const Piece*, u32 pc, u32 from, DirtyThreat*, u32 to, u32 newPieceAdd);
+ironfish_move_threats(const Piece*, u32 pc, u32 from, DirtyThreat*, u32 to, u32 newPieceAdd, u32, const CheckArgs*);
 __attribute__((ms_abi)) DirtyThreat* ironfish_capture_threats(
-  const Piece*, u32 pc, u32 from, DirtyThreat*, u32 to, u32 newPieceAdd, u32 captured);
+  const Piece*, u32 pc, u32 from, DirtyThreat*, u32 to, u32 newPieceAdd, u32 captured, const CheckArgs*);
 }
 #endif
 
@@ -1274,15 +1296,19 @@ constexpr bool can_slider_threat(Piece pc, Piece slider) {
 }
 
 #ifdef IRONFISH_ASM
-// All threats that a move changes (not castling, not en passant). To be called before the move is made
+// All threats that a move changes (not castling, not en passant), and the blockers, pinners and bishop, rook and queen
+// check squares of the new position. To be called before the move is made
 // on the board: see asm/if_rays.S
 void Position::move_threats(
   Piece pc, Square from, Square to, Piece newPc, Piece captured, DirtyThreats* const dts) const {
     DirtyThreat* const out   = dts->list.make_space(0);
     const u32          added = newPc | 1u << 31;
+    const Color        us    = color_of(pc);
+    const CheckArgs    args{st->blockersForKing, us,
+                         u32(type_of(pc) == KING ? to : square<KING>(us)), square<KING>(~us)};
     dts->list.make_space(
-      (captured ? ironfish_capture_threats(board.data(), pc, from, out, to, added, captured)
-                : ironfish_move_threats(board.data(), pc, from, out, to, added))
+      (captured ? ironfish_capture_threats(board.data(), pc, from, out, to, added, captured, &args)
+                : ironfish_move_threats(board.data(), pc, from, out, to, added, 0, &args))
       - out);
 }
 #endif
